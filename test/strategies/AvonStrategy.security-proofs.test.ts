@@ -25,10 +25,13 @@ describe("AvonStrategy — Security Proof: maxDeposit Unit Fix", function () {
     admin = signers[0];
     adminAddr = await admin.getAddress();
 
-    const MockERC20 = await ethers.getContractFactory("MockUSDT");
-    usdt = await MockERC20.deploy();
+    // USDT = 6 decimals (matches mainnet USDT0)
+    const MockUSDT6 = await ethers.getContractFactory("MockUSDT6");
+    usdt = await MockUSDT6.deploy();
     await usdt.waitForDeployment();
 
+    // USDm = 18 decimals
+    const MockERC20 = await ethers.getContractFactory("MockUSDT");
     usdm = await MockERC20.deploy();
     await usdm.waitForDeployment();
 
@@ -72,7 +75,7 @@ describe("AvonStrategy — Security Proof: maxDeposit Unit Fix", function () {
     // 10000 USDT → 9950 USDm (under the 9960 limit — should be allowed)
     await megaVault.setMaxDeposit(ethers.parseUnits("9960", 18));
 
-    const depositAmt = ethers.parseUnits("10000", 18);
+    const depositAmt = ethers.parseUnits("10000", 6);
     await usdt.mint(await strategy.getAddress(), depositAmt);
 
     console.log("[DEBUG] 10000 USDT at 99.5% → 9950 USDm < 9960 limit → should pass");
@@ -88,7 +91,7 @@ describe("AvonStrategy — Security Proof: maxDeposit Unit Fix", function () {
 
     await megaVault.setMaxDeposit(ethers.parseUnits("5000", 18));
 
-    const depositAmt = ethers.parseUnits("10000", 18);
+    const depositAmt = ethers.parseUnits("10000", 6);
     await usdt.mint(await strategy.getAddress(), depositAmt);
 
     console.log("[DEBUG] 10000 USDT at 1:1 → 10000 USDm > 5000 limit → should block");
@@ -151,12 +154,12 @@ describe("AvonStrategy — Security Proof: maxDeposit Unit Fix", function () {
       const strategyAddr = await strategy.getAddress();
 
       // Fund strategy
-      await usdt.mint(strategyAddr, ethers.parseUnits("50000", 18));
+      await usdt.mint(strategyAddr, ethers.parseUnits("50000", 6));
 
       // Multiple deposits — all must succeed and produce shares
       for (let i = 0; i < 3; i++) {
         const sharesBefore = await megaVault.balanceOf(strategyAddr);
-        await strategy.connect(admin).deposit(ethers.parseUnits("10000", 18));
+        await strategy.connect(admin).deposit(ethers.parseUnits("10000", 6));
         const sharesAfter = await megaVault.balanceOf(strategyAddr);
         console.log("[DEBUG] deposit", i + 1, "— shares delta:", ethers.formatUnits(sharesAfter - sharesBefore, 18));
         expect(sharesAfter).to.be.gt(sharesBefore, `deposit ${i + 1} must increase share balance`);
@@ -167,10 +170,10 @@ describe("AvonStrategy — Security Proof: maxDeposit Unit Fix", function () {
       console.log("[DEBUG] proof: deposit after yield still works");
       const strategyAddr = await strategy.getAddress();
 
-      await usdt.mint(strategyAddr, ethers.parseUnits("100000", 18));
+      await usdt.mint(strategyAddr, ethers.parseUnits("100000", 6));
 
       // First deposit
-      await strategy.connect(admin).deposit(ethers.parseUnits("50000", 18));
+      await strategy.connect(admin).deposit(ethers.parseUnits("50000", 6));
 
       // Simulate 5x yield to inflate share price
       await megaVault.simulateYield(ethers.parseUnits("200000", 18));
@@ -178,7 +181,7 @@ describe("AvonStrategy — Security Proof: maxDeposit Unit Fix", function () {
 
       // Second deposit at inflated price — must still get shares
       const sharesBefore = await megaVault.balanceOf(strategyAddr);
-      await strategy.connect(admin).deposit(ethers.parseUnits("10000", 18));
+      await strategy.connect(admin).deposit(ethers.parseUnits("10000", 6));
       const sharesAfter = await megaVault.balanceOf(strategyAddr);
       console.log("[DEBUG] shares delta after inflated deposit:", ethers.formatUnits(sharesAfter - sharesBefore, 18));
       expect(sharesAfter).to.be.gt(sharesBefore, "must receive shares even at inflated price");
@@ -211,11 +214,14 @@ describe("AvonStrategy — Security Proof: L2 Swap Deadline Audit", function () 
     admin = signers[0];
     adminAddr = await admin.getAddress();
 
-    const MockERC20 = await ethers.getContractFactory("MockUSDT");
-    usdt = await MockERC20.deploy();
+    // USDT = 6 decimals (matches mainnet USDT0)
+    const MockUSDT6 = await ethers.getContractFactory("MockUSDT6");
+    usdt = await MockUSDT6.deploy();
     await usdt.waitForDeployment();
     console.log("[DEBUG] USDT deployed at:", await usdt.getAddress());
 
+    // USDm = 18 decimals
+    const MockERC20 = await ethers.getContractFactory("MockUSDT");
     usdm = await MockERC20.deploy();
     await usdm.waitForDeployment();
     console.log("[DEBUG] USDm deployed at:", await usdm.getAddress());
@@ -249,7 +255,7 @@ describe("AvonStrategy — Security Proof: L2 Swap Deadline Audit", function () 
     console.log("[DEBUG] AvonStrategy deployed at:", await strategy.getAddress());
 
     // Mint USDT to strategy
-    const initialFunding = ethers.parseUnits("100000", 18);
+    const initialFunding = ethers.parseUnits("100000", 6);
     await usdt.mint(await strategy.getAddress(), initialFunding);
     console.log("[DEBUG] L2-deadline-proof deployFixture: complete");
   }
@@ -274,7 +280,7 @@ describe("AvonStrategy — Security Proof: L2 Swap Deadline Audit", function () 
 
     // deposit() calls _swapUsdtToUsdm internally which uses multicall(block.timestamp + 300, ...)
     // This succeeds because deadline = NOW + 300 is computed at execution time
-    const depositAmount = ethers.parseUnits("10000", 18);
+    const depositAmount = ethers.parseUnits("10000", 6);
     await expect(strategy.connect(admin).deposit(depositAmount)).to.not.be.reverted;
     console.log("[DEBUG] deposit() succeeded after 1h time advance — deadline is no-op");
 
@@ -283,7 +289,7 @@ describe("AvonStrategy — Security Proof: L2 Swap Deadline Audit", function () 
     await ethers.provider.send("evm_mine", []);
     console.log("[DEBUG] Advanced time by 1 day");
 
-    const depositAmount2 = ethers.parseUnits("10000", 18);
+    const depositAmount2 = ethers.parseUnits("10000", 6);
     await expect(strategy.connect(admin).deposit(depositAmount2)).to.not.be.reverted;
     console.log("[DEBUG] deposit() succeeded after 1d time advance — deadline provides zero protection");
   });
@@ -301,7 +307,7 @@ describe("AvonStrategy — Security Proof: L2 Swap Deadline Audit", function () 
     await router.setExchangeRate(9949);
     console.log("[DEBUG] Set exchange rate to 9949 bps (0.51% slippage)");
 
-    const depositAmount = ethers.parseUnits("10000", 18);
+    const depositAmount = ethers.parseUnits("10000", 6);
     await expect(strategy.connect(admin).deposit(depositAmount))
       .to.be.revertedWith("Too little received");
     console.log("[DEBUG] deposit() reverted — slippage check caught bad price");
@@ -330,7 +336,7 @@ describe("AvonStrategy — Security Proof: L2 Swap Deadline Audit", function () 
     expect(allowanceBefore).to.equal(0);
 
     // Perform deposit (triggers _swapUsdtToUsdm internally)
-    const depositAmount = ethers.parseUnits("10000", 18);
+    const depositAmount = ethers.parseUnits("10000", 6);
     await strategy.connect(admin).deposit(depositAmount);
     console.log("[DEBUG] deposit() completed");
 
@@ -348,7 +354,7 @@ describe("AvonStrategy — Security Proof: L2 Swap Deadline Audit", function () 
 
   async function depositAndImpersonateVault() {
     // First deposit USDT so strategy holds MegaVault shares (needed for withdraw path)
-    const depositAmount = ethers.parseUnits("50000", 18);
+    const depositAmount = ethers.parseUnits("50000", 6);
     await strategy.connect(admin).deposit(depositAmount);
     console.log("[DEBUG] Deposited 50k USDT into strategy (holds MegaVault shares now)");
 
@@ -372,7 +378,7 @@ describe("AvonStrategy — Security Proof: L2 Swap Deadline Audit", function () 
 
     // withdraw() calls _swapUsdmToUsdt which uses multicall(block.timestamp + 300, ...)
     // Request more than idle USDT to force the redeem+swap path
-    const withdrawAmount = ethers.parseUnits("30000", 18);
+    const withdrawAmount = ethers.parseUnits("30000", 6);
     await expect(strategy.connect(vaultSigner).withdraw(withdrawAmount)).to.not.be.reverted;
     console.log("[DEBUG] withdraw() succeeded after 1h time advance — reverse deadline is no-op");
 
@@ -385,10 +391,10 @@ describe("AvonStrategy — Security Proof: L2 Swap Deadline Audit", function () 
     // Deposit ALL idle USDT so strategy has 0 idle and must redeem+swap on withdraw
     const strategyAddr = await strategy.getAddress();
     const idleBefore = await usdt.balanceOf(strategyAddr);
-    console.log("[DEBUG] Idle USDT before full deposit:", ethers.formatUnits(idleBefore, 18));
+    console.log("[DEBUG] Idle USDT before full deposit:", ethers.formatUnits(idleBefore, 6));
     await strategy.connect(admin).deposit(idleBefore);
     const idleAfter = await usdt.balanceOf(strategyAddr);
-    console.log("[DEBUG] Idle USDT after full deposit:", ethers.formatUnits(idleAfter, 18));
+    console.log("[DEBUG] Idle USDT after full deposit:", ethers.formatUnits(idleAfter, 6));
 
     // Impersonate vault
     await ethers.provider.send("hardhat_impersonateAccount", [vaultAddr]);
@@ -400,7 +406,7 @@ describe("AvonStrategy — Security Proof: L2 Swap Deadline Audit", function () 
     console.log("[DEBUG] Set exchange rate to 9949 bps (0.51% slippage)");
 
     // Request withdrawal — must go through redeem+swap path (no idle USDT)
-    const withdrawAmount = ethers.parseUnits("30000", 18);
+    const withdrawAmount = ethers.parseUnits("30000", 6);
     await expect(strategy.connect(vaultSigner).withdraw(withdrawAmount))
       .to.be.revertedWith("Too little received");
     console.log("[DEBUG] withdraw() reverted — reverse slippage check caught bad price");
@@ -428,7 +434,7 @@ describe("AvonStrategy — Security Proof: L2 Swap Deadline Audit", function () 
     expect(allowanceBefore).to.equal(0);
 
     // Trigger withdraw that forces redeem+swap path
-    const withdrawAmount = ethers.parseUnits("30000", 18);
+    const withdrawAmount = ethers.parseUnits("30000", 6);
     await strategy.connect(vaultSigner).withdraw(withdrawAmount);
     console.log("[DEBUG] withdraw() completed");
 

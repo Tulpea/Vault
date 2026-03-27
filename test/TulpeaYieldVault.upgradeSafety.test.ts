@@ -95,7 +95,7 @@ describe("TulpeaYieldVault — Upgrade Safety", function () {
 
     const v2Vault = V2Factory.attach(await vault.getAddress()) as Contract;
     await expect(v2Vault.connect(admin).initialize(
-      await usdc.getAddress(), adminAddr, 0, "Hack", "HACK"
+      await usdc.getAddress(), adminAddr, 0, "Hack", "HACK", ethers.ZeroAddress
     )).to.be.revertedWithCustomError(v2Vault, "InvalidInitialization");
   });
 
@@ -106,7 +106,7 @@ describe("TulpeaYieldVault — Upgrade Safety", function () {
     await impl.waitForDeployment();
 
     await expect(impl.initialize(
-      await usdc.getAddress(), adminAddr, 0, "Hack", "HACK"
+      await usdc.getAddress(), adminAddr, 0, "Hack", "HACK", ethers.ZeroAddress
     )).to.be.revertedWithCustomError(impl, "InvalidInitialization");
   });
 

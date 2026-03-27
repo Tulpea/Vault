@@ -29,10 +29,11 @@ describe("AvonStrategy — availableWithdrawLimit & Edge Cases", function () {
     user1 = signers[1];
     adminAddr = await admin.getAddress();
 
-    const MockERC20 = await ethers.getContractFactory("MockUSDT");
-    usdt = await MockERC20.deploy();
+    const MockUSDT6 = await ethers.getContractFactory("MockUSDT6");
+    usdt = await MockUSDT6.deploy();
     await usdt.waitForDeployment();
 
+    const MockERC20 = await ethers.getContractFactory("MockUSDT");
     usdm = await MockERC20.deploy();
     await usdm.waitForDeployment();
 
@@ -104,7 +105,7 @@ describe("AvonStrategy — availableWithdrawLimit & Edge Cases", function () {
 
     it("should return only idle USDT when no MegaVault shares", async function () {
       console.log("[DEBUG] test: availableWithdrawLimit idle only");
-      const amount = ethers.parseUnits("5000", 18);
+      const amount = ethers.parseUnits("5000", 6);
       await usdt.mint(await strategy.getAddress(), amount);
 
       const limit = await strategy.availableWithdrawLimit();
@@ -134,7 +135,7 @@ describe("AvonStrategy — availableWithdrawLimit & Edge Cases", function () {
       await depositDirectlyToMegaVault(ethers.parseUnits("5000", 18));
 
       // Add idle USDT
-      const extraIdle = ethers.parseUnits("3000", 18);
+      const extraIdle = ethers.parseUnits("3000", 6);
       await usdt.mint(await strategy.getAddress(), extraIdle);
 
       const limit = await strategy.availableWithdrawLimit();
@@ -145,7 +146,7 @@ describe("AvonStrategy — availableWithdrawLimit & Edge Cases", function () {
 
     it("should decrease after vault withdraws idle", async function () {
       console.log("[DEBUG] test: availableWithdrawLimit decreases after withdraw");
-      const initial = ethers.parseUnits("10000", 18);
+      const initial = ethers.parseUnits("10000", 6);
       await usdt.mint(await strategy.getAddress(), initial);
 
       const limitBefore = await strategy.availableWithdrawLimit();
@@ -154,7 +155,7 @@ describe("AvonStrategy — availableWithdrawLimit & Edge Cases", function () {
       await ethers.provider.send("hardhat_impersonateAccount", [vaultAddr]);
       const vaultSigner = await ethers.getSigner(vaultAddr);
       await admin.sendTransaction({ to: vaultAddr, value: ethers.parseEther("1") });
-      await strategy.connect(vaultSigner).withdraw(ethers.parseUnits("5000", 18));
+      await strategy.connect(vaultSigner).withdraw(ethers.parseUnits("5000", 6));
       await ethers.provider.send("hardhat_stopImpersonatingAccount", [vaultAddr]);
 
       const limitAfter = await strategy.availableWithdrawLimit();
@@ -211,7 +212,7 @@ describe("AvonStrategy — availableWithdrawLimit & Edge Cases", function () {
 
     it("should recover the strategy's own asset token", async function () {
       console.log("[DEBUG] test: emergency recover asset");
-      const amount = ethers.parseUnits("5000", 18);
+      const amount = ethers.parseUnits("5000", 6);
       await usdt.mint(await strategy.getAddress(), amount);
 
       const vaultBalBefore = await usdt.balanceOf(vaultAddr);
@@ -247,13 +248,13 @@ describe("AvonStrategy — availableWithdrawLimit & Edge Cases", function () {
       for (let i = 0; i < FUZZ_RUNS; i++) {
         await deployFixture();
 
-        // Random idle USDT
-        const idleAmount = randomBigInt(0n, ethers.parseUnits("50000", 18));
+        // Random idle USDT (6 decimals)
+        const idleAmount = randomBigInt(0n, ethers.parseUnits("50000", 6));
         if (idleAmount > 0n) {
           await usdt.mint(await strategy.getAddress(), idleAmount);
         }
 
-        // Random MegaVault deposit (50% chance)
+        // Random MegaVault deposit (50% chance) — USDm is 18 decimals
         if (randomBigInt(0n, 1n) === 1n) {
           const usdmAmt = randomBigInt(ethers.parseUnits("100", 18), ethers.parseUnits("100000", 18));
           await depositDirectlyToMegaVault(usdmAmt);
@@ -263,7 +264,7 @@ describe("AvonStrategy — availableWithdrawLimit & Edge Cases", function () {
         const total = await strategy.totalAssets();
 
         if (i % 10 === 0) {
-          console.log(`[DEBUG] fuzz Avon limit run ${i}: limit=${ethers.formatUnits(limit, 18)}, total=${ethers.formatUnits(total, 18)}`);
+          console.log(`[DEBUG] fuzz Avon limit run ${i}: limit=${ethers.formatUnits(limit, 6)}, total=${ethers.formatUnits(total, 6)}`);
         }
 
         expect(limit).to.be.lte(total, `Run ${i}: availableWithdrawLimit > totalAssets`);
@@ -274,13 +275,13 @@ describe("AvonStrategy — availableWithdrawLimit & Edge Cases", function () {
       for (let i = 0; i < FUZZ_RUNS; i++) {
         await deployFixture();
 
-        // Random idle USDT
-        const idleAmount = randomBigInt(0n, ethers.parseUnits("50000", 18));
+        // Random idle USDT (6 decimals)
+        const idleAmount = randomBigInt(0n, ethers.parseUnits("50000", 6));
         if (idleAmount > 0n) {
           await usdt.mint(await strategy.getAddress(), idleAmount);
         }
 
-        // Random MegaVault deposit
+        // Random MegaVault deposit — USDm is 18 decimals
         const usdmAmt = randomBigInt(0n, ethers.parseUnits("50000", 18));
         if (usdmAmt > 0n) {
           await depositDirectlyToMegaVault(usdmAmt);
@@ -290,7 +291,7 @@ describe("AvonStrategy — availableWithdrawLimit & Edge Cases", function () {
         const idle = await usdt.balanceOf(await strategy.getAddress());
 
         if (i % 10 === 0) {
-          console.log(`[DEBUG] fuzz Avon idle run ${i}: idle=${ethers.formatUnits(idle, 18)}, limit=${ethers.formatUnits(limit, 18)}`);
+          console.log(`[DEBUG] fuzz Avon idle run ${i}: idle=${ethers.formatUnits(idle, 6)}, limit=${ethers.formatUnits(limit, 6)}`);
         }
 
         // availableWithdrawLimit includes idle + discounted MegaVault, so >= idle
@@ -305,7 +306,7 @@ describe("AvonStrategy — availableWithdrawLimit & Edge Cases", function () {
 
       const limit = await strategy.availableWithdrawLimit();
       const total = await strategy.totalAssets();
-      console.log("[DEBUG] limit:", ethers.formatUnits(limit, 18), "total:", ethers.formatUnits(total, 18));
+      console.log("[DEBUG] limit:", ethers.formatUnits(limit, 6), "total:", ethers.formatUnits(total, 6));
 
       expect(limit).to.be.gt(0);
       expect(limit).to.be.lte(total);

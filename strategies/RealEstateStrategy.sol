@@ -25,8 +25,6 @@ interface IPortfolioNFTStrategy {
         uint256 yieldCapBps;
         uint256 propertyId;
         TrancheTypes.TrancheType trancheType;
-        bool isSplit;
-        uint8 splitDepth;
     }
 
     function getPosition(uint256 tokenId) external view returns (NFTPosition memory);
@@ -114,6 +112,7 @@ contract RealEstateStrategy is IStrategy, IERC721Receiver, Ownable2Step, Reentra
     error UnsolicitedNftTransfer();
     error NotKeeperOrOwner();
     error NoNftReceived();
+    error CannotRecoverActivePosition(uint256 nftId);
 
     // ═══════════════════════════════════════════════════════════
     // EVENTS
@@ -250,6 +249,7 @@ contract RealEstateStrategy is IStrategy, IERC721Receiver, Ownable2Step, Reentra
         delete _mintedNftIds;
 
         // Approve and deposit — _safeMint triggers onERC721Received which appends to _mintedNftIds
+        asset.forceApprove(propertyVault, 0);
         asset.forceApprove(propertyVault, amount);
         IPropertyVaultStrategy(propertyVault).depositAsLender(amount, trancheType);
 
@@ -371,9 +371,7 @@ contract RealEstateStrategy is IStrategy, IERC721Receiver, Ownable2Step, Reentra
     function emergencyTransferNft(uint256 nftId, address to) external onlyOwner {
         if (to == address(0)) revert ZeroAddress();
 
-        if (isHeldNft[nftId]) {
-            _removeNft(nftId);
-        }
+        if (isHeldNft[nftId]) revert CannotRecoverActivePosition(nftId);
 
         IERC721(address(portfolioNFT)).safeTransferFrom(address(this), to, nftId);
         emit EmergencyNftTransferred(nftId, to);
@@ -389,9 +387,7 @@ contract RealEstateStrategy is IStrategy, IERC721Receiver, Ownable2Step, Reentra
         if (nftContract == address(0)) revert ZeroAddress();
         if (to == address(0)) revert ZeroAddress();
 
-        if (nftContract == address(portfolioNFT) && isHeldNft[nftId]) {
-            _removeNft(nftId);
-        }
+        if (nftContract == address(portfolioNFT) && isHeldNft[nftId]) revert CannotRecoverActivePosition(nftId);
 
         IERC721(nftContract).safeTransferFrom(address(this), to, nftId);
         emit EmergencyNftTransferred(nftId, to);

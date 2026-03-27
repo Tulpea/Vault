@@ -85,8 +85,6 @@ describe("RealEstateStrategy — cleanupBurnedNfts Audit Proofs", function () {
       yieldCapBps: yieldCapBps,
       propertyId: 1,
       trancheType: 0,
-      isSplit: false,
-      splitDepth: 0,
     });
     console.log(`[DEBUG] mintAndTrackNft: tokenId=${tokenId}, invested=${invested}`);
     return tokenId;

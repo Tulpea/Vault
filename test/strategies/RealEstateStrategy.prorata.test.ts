@@ -37,8 +37,6 @@ describe("RealEstateStrategy — Pro-Rata Math", function () {
       yieldCapBps: yieldCapBps,
       propertyId: 1,
       trancheType: 0, // SENIOR
-      isSplit: false,
-      splitDepth: 0,
     };
   }
 

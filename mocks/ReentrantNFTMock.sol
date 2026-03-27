@@ -19,8 +19,6 @@ contract ReentrantNFTMock is ERC721 {
         uint256 yieldCapBps;
         uint256 propertyId;
         TrancheTypes.TrancheType trancheType;
-        bool isSplit;
-        uint8 splitDepth;
     }
 
     mapping(uint256 => NFTPosition) public positions;

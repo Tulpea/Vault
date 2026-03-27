@@ -25,13 +25,14 @@ describe("AvonStrategy — Unit Tests", function () {
     adminAddr = await admin.getAddress();
     keeperAddr = await keeper.getAddress();
 
-    // Deploy USDT (asset)
-    const MockERC20 = await ethers.getContractFactory("MockUSDT");
-    usdt = await MockERC20.deploy();
+    // Deploy USDT (asset) — 6 decimals like mainnet USDT0
+    const MockUSDT6 = await ethers.getContractFactory("MockUSDT6");
+    usdt = await MockUSDT6.deploy();
     await usdt.waitForDeployment();
     console.log("[DEBUG] USDT deployed at:", await usdt.getAddress());
 
-    // Deploy USDm (second MockUSDT instance)
+    // Deploy USDm (18 decimals)
+    const MockERC20 = await ethers.getContractFactory("MockUSDT");
     usdm = await MockERC20.deploy();
     await usdm.waitForDeployment();
     console.log("[DEBUG] USDm deployed at:", await usdm.getAddress());
@@ -72,7 +73,7 @@ describe("AvonStrategy — Unit Tests", function () {
     console.log("[DEBUG] AvonStrategy deployed at:", await strategy.getAddress());
 
     // Mint USDT to strategy (simulating vault deploy)
-    const initialFunding = ethers.parseUnits("100000", 18);
+    const initialFunding = ethers.parseUnits("100000", 6);
     await usdt.mint(await strategy.getAddress(), initialFunding);
     console.log("[DEBUG] AvonStrategy deployFixture: complete");
   }
@@ -199,40 +200,41 @@ describe("AvonStrategy — Unit Tests", function () {
     console.log("[DEBUG] test: totalAssets idle only");
     const idle = await usdt.balanceOf(await strategy.getAddress());
     const total = await strategy.totalAssets();
-    console.log("[DEBUG] idle USDT:", ethers.formatUnits(idle, 18), "totalAssets:", ethers.formatUnits(total, 18));
+    console.log("[DEBUG] idle USDT:", ethers.formatUnits(idle, 6), "totalAssets:", ethers.formatUnits(total, 6));
     expect(total).to.equal(idle);
   });
 
   it("totalAssets includes USDmY value after deposit", async function () {
     console.log("[DEBUG] test: totalAssets after deposit");
-    const depositAmt = ethers.parseUnits("50000", 18);
+    const depositAmt = ethers.parseUnits("50000", 6);
     await strategy.connect(admin).deposit(depositAmt);
 
     const total = await strategy.totalAssets();
     const idle = await usdt.balanceOf(await strategy.getAddress());
-    console.log("[DEBUG] totalAssets after deposit:", ethers.formatUnits(total, 18));
-    console.log("[DEBUG] idle USDT after deposit:", ethers.formatUnits(idle, 18));
+    console.log("[DEBUG] totalAssets after deposit:", ethers.formatUnits(total, 6));
+    console.log("[DEBUG] idle USDT after deposit:", ethers.formatUnits(idle, 6));
 
     // Total should be ~100k: 50k idle USDT + 50k in MegaVault
-    expect(total).to.be.closeTo(ethers.parseUnits("100000", 18), ethers.parseUnits("1", 18));
+    expect(total).to.be.closeTo(ethers.parseUnits("100000", 6), ethers.parseUnits("1", 6));
   });
 
   it("totalAssets increases after MegaVault yield", async function () {
     console.log("[DEBUG] test: totalAssets with yield");
-    const depositAmt = ethers.parseUnits("50000", 18);
+    const depositAmt = ethers.parseUnits("50000", 6);
     await strategy.connect(admin).deposit(depositAmt);
 
     const totalBefore = await strategy.totalAssets();
 
-    // Simulate 5% yield
+    // Simulate 5% yield (USDm is 18 decimals)
     const yieldAmt = ethers.parseUnits("2500", 18);
     await megaVault.simulateYield(yieldAmt);
 
     const totalAfter = await strategy.totalAssets();
-    console.log("[DEBUG] before yield:", ethers.formatUnits(totalBefore, 18));
-    console.log("[DEBUG] after yield:", ethers.formatUnits(totalAfter, 18));
+    console.log("[DEBUG] before yield:", ethers.formatUnits(totalBefore, 6));
+    console.log("[DEBUG] after yield:", ethers.formatUnits(totalAfter, 6));
     expect(totalAfter).to.be.gt(totalBefore);
-    expect(totalAfter - totalBefore).to.be.closeTo(yieldAmt, ethers.parseUnits("1", 18));
+    // yieldAmt is 2500e18 USDm, which becomes 2500e6 in asset decimals after DECIMAL_SCALE
+    expect(totalAfter - totalBefore).to.be.closeTo(ethers.parseUnits("2500", 6), ethers.parseUnits("1", 6));
   });
 
   it("totalAssets includes idle USDm", async function () {
@@ -242,13 +244,15 @@ describe("AvonStrategy — Unit Tests", function () {
 
     const total = await strategy.totalAssets();
     const idleUsdt = await usdt.balanceOf(await strategy.getAddress());
-    console.log("[DEBUG] totalAssets:", ethers.formatUnits(total, 18));
-    expect(total).to.equal(idleUsdt + usdmAmount);
+    console.log("[DEBUG] totalAssets:", ethers.formatUnits(total, 6));
+    // totalAssets returns in asset decimals (6): idleUsdt + idleUsdm / DECIMAL_SCALE
+    const usdmInAssetDecimals = ethers.parseUnits("5000", 6);
+    expect(total).to.equal(idleUsdt + usdmInAssetDecimals);
   });
 
   it("totalAssets is ~0 after full withdrawal", async function () {
     console.log("[DEBUG] test: totalAssets after full withdrawal");
-    const depositAmt = ethers.parseUnits("100000", 18);
+    const depositAmt = ethers.parseUnits("100000", 6);
     await strategy.connect(admin).deposit(depositAmt);
 
     // Withdraw all via vault impersonation
@@ -260,9 +264,9 @@ describe("AvonStrategy — Unit Tests", function () {
     await ethers.provider.send("hardhat_stopImpersonatingAccount", [vaultAddr]);
 
     const total = await strategy.totalAssets();
-    console.log("[DEBUG] totalAssets after full withdraw:", ethers.formatUnits(total, 18));
+    console.log("[DEBUG] totalAssets after full withdraw:", ethers.formatUnits(total, 6));
     // Should be near 0 (might have tiny dust)
-    expect(total).to.be.lt(ethers.parseUnits("1", 18));
+    expect(total).to.be.lt(ethers.parseUnits("1", 6));
   });
 
   // ═══════════════════════════════════════════════════════════
@@ -271,7 +275,7 @@ describe("AvonStrategy — Unit Tests", function () {
 
   it("deposit swaps USDT→USDm and deposits into MegaVault", async function () {
     console.log("[DEBUG] test: deposit flow");
-    const depositAmt = ethers.parseUnits("10000", 18);
+    const depositAmt = ethers.parseUnits("10000", 6);
     const usdtBefore = await usdt.balanceOf(await strategy.getAddress());
 
     const tx = await strategy.connect(admin).deposit(depositAmt);
@@ -281,8 +285,8 @@ describe("AvonStrategy — Unit Tests", function () {
     const usdtAfter = await usdt.balanceOf(await strategy.getAddress());
     const shares = await megaVault.balanceOf(await strategy.getAddress());
 
-    console.log("[DEBUG] USDT before:", ethers.formatUnits(usdtBefore, 18));
-    console.log("[DEBUG] USDT after:", ethers.formatUnits(usdtAfter, 18));
+    console.log("[DEBUG] USDT before:", ethers.formatUnits(usdtBefore, 6));
+    console.log("[DEBUG] USDT after:", ethers.formatUnits(usdtAfter, 6));
     console.log("[DEBUG] USDmY shares:", ethers.formatUnits(shares, 18));
 
     expect(usdtBefore - usdtAfter).to.equal(depositAmt);
@@ -291,14 +295,14 @@ describe("AvonStrategy — Unit Tests", function () {
 
   it("deposit emits Deposited event", async function () {
     console.log("[DEBUG] test: deposit event");
-    const depositAmt = ethers.parseUnits("5000", 18);
+    const depositAmt = ethers.parseUnits("5000", 6);
     await expect(strategy.connect(admin).deposit(depositAmt))
       .to.emit(strategy, "Deposited");
   });
 
   it("deposit reverts for non-owner non-keeper", async function () {
     console.log("[DEBUG] test: deposit only keeper/owner");
-    const depositAmt = ethers.parseUnits("1000", 18);
+    const depositAmt = ethers.parseUnits("1000", 6);
     await expect(
       strategy.connect(user1).deposit(depositAmt)
     ).to.be.revertedWithCustomError(strategy, "NotKeeperOrOwner");
@@ -313,7 +317,7 @@ describe("AvonStrategy — Unit Tests", function () {
 
   it("multiple deposits accumulate USDmY shares", async function () {
     console.log("[DEBUG] test: multiple deposits");
-    const amt = ethers.parseUnits("10000", 18);
+    const amt = ethers.parseUnits("10000", 6);
 
     await strategy.connect(admin).deposit(amt);
     const shares1 = await megaVault.balanceOf(await strategy.getAddress());
@@ -333,9 +337,9 @@ describe("AvonStrategy — Unit Tests", function () {
     // Set MegaVault max deposit to a small USDm value (post-swap limit)
     await megaVault.setMaxDeposit(ethers.parseUnits("100", 18));
 
-    const depositAmt = ethers.parseUnits("10000", 18);
+    const depositAmt = ethers.parseUnits("10000", 6);
     const usdtBefore = await usdt.balanceOf(strategyAddr);
-    console.log("[DEBUG] USDT balance before failed deposit:", ethers.formatUnits(usdtBefore, 18));
+    console.log("[DEBUG] USDT balance before failed deposit:", ethers.formatUnits(usdtBefore, 6));
 
     // The check now happens AFTER the swap, comparing usdmReceived vs maxDeposit (both in USDm)
     await expect(
@@ -344,7 +348,7 @@ describe("AvonStrategy — Unit Tests", function () {
 
     // Verify USDT balance is fully preserved (atomic revert undoes the swap)
     const usdtAfter = await usdt.balanceOf(strategyAddr);
-    console.log("[DEBUG] USDT balance after failed deposit:", ethers.formatUnits(usdtAfter, 18));
+    console.log("[DEBUG] USDT balance after failed deposit:", ethers.formatUnits(usdtAfter, 6));
     expect(usdtAfter).to.equal(usdtBefore, "USDT balance must be unchanged after revert");
   });
 
@@ -355,9 +359,9 @@ describe("AvonStrategy — Unit Tests", function () {
     console.log("[DEBUG] vault keeper set to:", keeperAddr);
 
     // Fund strategy with more USDT for keeper to deposit
-    await usdt.mint(await strategy.getAddress(), ethers.parseUnits("10000", 18));
+    await usdt.mint(await strategy.getAddress(), ethers.parseUnits("10000", 6));
 
-    const depositAmt = ethers.parseUnits("5000", 18);
+    const depositAmt = ethers.parseUnits("5000", 6);
     await expect(strategy.connect(keeper).deposit(depositAmt))
       .to.emit(strategy, "Deposited");
   });
@@ -378,7 +382,7 @@ describe("AvonStrategy — Unit Tests", function () {
 
   it("withdraw sends idle USDT without swapping", async function () {
     console.log("[DEBUG] test: withdraw idle shortcut");
-    const withdrawAmt = ethers.parseUnits("10000", 18);
+    const withdrawAmt = ethers.parseUnits("10000", 6);
     const vaultSigner = await impersonateVault();
 
     const vaultBalBefore = await usdt.balanceOf(vaultAddr);
@@ -386,35 +390,35 @@ describe("AvonStrategy — Unit Tests", function () {
     const vaultBalAfter = await usdt.balanceOf(vaultAddr);
     await stopImpersonatingVault();
 
-    console.log("[DEBUG] vault received:", ethers.formatUnits(vaultBalAfter - vaultBalBefore, 18));
+    console.log("[DEBUG] vault received:", ethers.formatUnits(vaultBalAfter - vaultBalBefore, 6));
     expect(vaultBalAfter - vaultBalBefore).to.equal(withdrawAmt);
   });
 
   it("withdraw redeems USDmY and swaps when idle insufficient", async function () {
     console.log("[DEBUG] test: withdraw redeem+swap path");
     // Deposit all idle USDT
-    const depositAmt = ethers.parseUnits("100000", 18);
+    const depositAmt = ethers.parseUnits("100000", 6);
     await strategy.connect(admin).deposit(depositAmt);
 
     const idleAfterDeposit = await usdt.balanceOf(await strategy.getAddress());
-    console.log("[DEBUG] idle after deposit:", ethers.formatUnits(idleAfterDeposit, 18));
+    console.log("[DEBUG] idle after deposit:", ethers.formatUnits(idleAfterDeposit, 6));
     expect(idleAfterDeposit).to.equal(0);
 
     // Withdraw should redeem from MegaVault + swap
-    const withdrawAmt = ethers.parseUnits("50000", 18);
+    const withdrawAmt = ethers.parseUnits("50000", 6);
     const vaultSigner = await impersonateVault();
     const vaultBalBefore = await usdt.balanceOf(vaultAddr);
     await strategy.connect(vaultSigner).withdraw(withdrawAmt);
     const vaultBalAfter = await usdt.balanceOf(vaultAddr);
     await stopImpersonatingVault();
 
-    console.log("[DEBUG] vault received:", ethers.formatUnits(vaultBalAfter - vaultBalBefore, 18));
-    expect(vaultBalAfter - vaultBalBefore).to.be.closeTo(withdrawAmt, ethers.parseUnits("500", 18));
+    console.log("[DEBUG] vault received:", ethers.formatUnits(vaultBalAfter - vaultBalBefore, 6));
+    expect(vaultBalAfter - vaultBalBefore).to.be.closeTo(withdrawAmt, ethers.parseUnits("500", 6));
   });
 
   it("withdraw partial — sends max available when requested > available", async function () {
     console.log("[DEBUG] test: withdraw partial");
-    const requestAmt = ethers.parseUnits("200000", 18);
+    const requestAmt = ethers.parseUnits("200000", 6);
     const vaultSigner = await impersonateVault();
 
     const vaultBalBefore = await usdt.balanceOf(vaultAddr);
@@ -424,7 +428,7 @@ describe("AvonStrategy — Unit Tests", function () {
     await stopImpersonatingVault();
 
     const received = vaultBalAfter - vaultBalBefore;
-    console.log("[DEBUG] received:", ethers.formatUnits(received, 18));
+    console.log("[DEBUG] received:", ethers.formatUnits(received, 6));
     expect(received).to.be.gt(0);
     expect(received).to.be.lt(requestAmt);
   });
@@ -432,7 +436,7 @@ describe("AvonStrategy — Unit Tests", function () {
   it("withdraw reverts for non-vault caller", async function () {
     console.log("[DEBUG] test: withdraw only vault");
     await expect(
-      strategy.connect(admin).withdraw(ethers.parseUnits("100", 18))
+      strategy.connect(admin).withdraw(ethers.parseUnits("100", 6))
     ).to.be.revertedWithCustomError(strategy, "OnlyVault");
   });
 
@@ -449,7 +453,7 @@ describe("AvonStrategy — Unit Tests", function () {
     console.log("[DEBUG] test: withdraw event");
     const vaultSigner = await impersonateVault();
     await expect(
-      strategy.connect(vaultSigner).withdraw(ethers.parseUnits("1000", 18))
+      strategy.connect(vaultSigner).withdraw(ethers.parseUnits("1000", 6))
     ).to.emit(strategy, "Withdrawn");
     await stopImpersonatingVault();
   });
@@ -457,7 +461,7 @@ describe("AvonStrategy — Unit Tests", function () {
   it("full withdrawal empties all positions", async function () {
     console.log("[DEBUG] test: full withdrawal");
     // Deposit 50k into megavault, keep 50k idle
-    await strategy.connect(admin).deposit(ethers.parseUnits("50000", 18));
+    await strategy.connect(admin).deposit(ethers.parseUnits("50000", 6));
 
     // Withdraw everything
     const totalBefore = await strategy.totalAssets();
@@ -466,8 +470,8 @@ describe("AvonStrategy — Unit Tests", function () {
     await stopImpersonatingVault();
 
     const totalAfter = await strategy.totalAssets();
-    console.log("[DEBUG] totalAssets after full withdraw:", ethers.formatUnits(totalAfter, 18));
-    expect(totalAfter).to.be.lt(ethers.parseUnits("1", 18));
+    console.log("[DEBUG] totalAssets after full withdraw:", ethers.formatUnits(totalAfter, 6));
+    expect(totalAfter).to.be.lt(ethers.parseUnits("1", 6));
   });
 
   it("BUG: withdraw reverts instead of sending idle USDT when MegaVault is empty", async function () {
@@ -476,8 +480,8 @@ describe("AvonStrategy — Unit Tests", function () {
 
     // Fixture starts with 100k idle USDT, 0 MegaVault shares
     // Transfer out 95k via impersonation, leaving 5k idle
-    const keepAmount = ethers.parseUnits("5000", 18);
-    const burnAmount = ethers.parseUnits("95000", 18);
+    const keepAmount = ethers.parseUnits("5000", 6);
+    const burnAmount = ethers.parseUnits("95000", 6);
 
     await ethers.provider.send("hardhat_impersonateAccount", [strategyAddr]);
     // Fund strategy with ETH for gas (hardhat_setBalance avoids receive() issue)
@@ -488,13 +492,13 @@ describe("AvonStrategy — Unit Tests", function () {
 
     const idleFinal = await usdt.balanceOf(strategyAddr);
     const sharesHeld = await megaVault.balanceOf(strategyAddr);
-    console.log("[DEBUG] idle USDT:", ethers.formatUnits(idleFinal, 18), "MegaVault shares:", sharesHeld.toString());
+    console.log("[DEBUG] idle USDT:", ethers.formatUnits(idleFinal, 6), "MegaVault shares:", sharesHeld.toString());
     expect(idleFinal).to.equal(keepAmount);
     expect(sharesHeld).to.equal(0);
 
     // Withdraw 10k — strategy has 5k idle, 0 MegaVault shares
     // Should send 5k (partial), NOT revert
-    const withdrawAmt = ethers.parseUnits("10000", 18);
+    const withdrawAmt = ethers.parseUnits("10000", 6);
     const vaultSigner = await impersonateVault();
     const vaultBalBefore = await usdt.balanceOf(vaultAddr);
     await strategy.connect(vaultSigner).withdraw(withdrawAmt);
@@ -502,7 +506,7 @@ describe("AvonStrategy — Unit Tests", function () {
     await stopImpersonatingVault();
 
     const received = vaultBalAfter - vaultBalBefore;
-    console.log("[DEBUG] vault received:", ethers.formatUnits(received, 18));
+    console.log("[DEBUG] vault received:", ethers.formatUnits(received, 6));
     expect(received).to.equal(keepAmount); // Got the 5k that was available
   });
 
@@ -527,8 +531,8 @@ describe("AvonStrategy — Unit Tests", function () {
     console.log("[DEBUG] test: vault keeper can deposit");
     await mockVault.setKeeper(keeperAddr);
 
-    await usdt.mint(await strategy.getAddress(), ethers.parseUnits("10000", 18));
-    const depositAmt = ethers.parseUnits("5000", 18);
+    await usdt.mint(await strategy.getAddress(), ethers.parseUnits("10000", 6));
+    const depositAmt = ethers.parseUnits("5000", 6);
     await expect(strategy.connect(keeper).deposit(depositAmt))
       .to.emit(strategy, "Deposited");
     console.log("[DEBUG] vault keeper deposited successfully");
@@ -536,7 +540,7 @@ describe("AvonStrategy — Unit Tests", function () {
 
   it("non-keeper non-owner cannot call deposit", async function () {
     console.log("[DEBUG] test: non-keeper cannot deposit");
-    const depositAmt = ethers.parseUnits("1000", 18);
+    const depositAmt = ethers.parseUnits("1000", 6);
     // user1 is neither owner nor vault keeper
     await expect(
       strategy.connect(user1).deposit(depositAmt)
@@ -551,10 +555,10 @@ describe("AvonStrategy — Unit Tests", function () {
 
     // Set keeper to keeper signer
     await mockVault.setKeeper(keeperAddr);
-    await usdt.mint(await strategy.getAddress(), ethers.parseUnits("10000", 18));
+    await usdt.mint(await strategy.getAddress(), ethers.parseUnits("10000", 6));
 
     // keeper can deposit
-    await strategy.connect(keeper).deposit(ethers.parseUnits("1000", 18));
+    await strategy.connect(keeper).deposit(ethers.parseUnits("1000", 6));
     console.log("[DEBUG] original keeper deposited OK");
 
     // Change keeper to newKeeper
@@ -562,12 +566,12 @@ describe("AvonStrategy — Unit Tests", function () {
 
     // Old keeper can no longer deposit
     await expect(
-      strategy.connect(keeper).deposit(ethers.parseUnits("1000", 18))
+      strategy.connect(keeper).deposit(ethers.parseUnits("1000", 6))
     ).to.be.revertedWithCustomError(strategy, "NotKeeperOrOwner");
     console.log("[DEBUG] old keeper correctly rejected");
 
     // New keeper can deposit
-    await expect(strategy.connect(newKeeper).deposit(ethers.parseUnits("1000", 18)))
+    await expect(strategy.connect(newKeeper).deposit(ethers.parseUnits("1000", 6)))
       .to.emit(strategy, "Deposited");
     console.log("[DEBUG] new keeper deposited OK");
   });
@@ -576,16 +580,16 @@ describe("AvonStrategy — Unit Tests", function () {
     console.log("[DEBUG] test: removing keeper blocks access");
     await mockVault.setKeeper(keeperAddr);
 
-    await usdt.mint(await strategy.getAddress(), ethers.parseUnits("10000", 18));
+    await usdt.mint(await strategy.getAddress(), ethers.parseUnits("10000", 6));
     // keeper can deposit
-    await strategy.connect(keeper).deposit(ethers.parseUnits("1000", 18));
+    await strategy.connect(keeper).deposit(ethers.parseUnits("1000", 6));
 
     // Remove keeper by setting to zero address
     await mockVault.setKeeper(ethers.ZeroAddress);
 
     // keeper can no longer deposit
     await expect(
-      strategy.connect(keeper).deposit(ethers.parseUnits("1000", 18))
+      strategy.connect(keeper).deposit(ethers.parseUnits("1000", 6))
     ).to.be.revertedWithCustomError(strategy, "NotKeeperOrOwner");
     console.log("[DEBUG] keeper correctly blocked after removal");
   });
@@ -593,7 +597,7 @@ describe("AvonStrategy — Unit Tests", function () {
   it("owner can always deposit regardless of vault keeper", async function () {
     console.log("[DEBUG] test: owner always has access");
     // No keeper set (default zero address)
-    const depositAmt = ethers.parseUnits("5000", 18);
+    const depositAmt = ethers.parseUnits("5000", 6);
     await expect(strategy.connect(admin).deposit(depositAmt))
       .to.emit(strategy, "Deposited");
     console.log("[DEBUG] owner deposited without any keeper set");
@@ -605,18 +609,18 @@ describe("AvonStrategy — Unit Tests", function () {
 
   it("emergencyWithdrawToken sends tokens to vault", async function () {
     console.log("[DEBUG] test: emergencyWithdrawToken");
-    const amount = ethers.parseUnits("5000", 18);
+    const amount = ethers.parseUnits("5000", 6);
     const vaultBalBefore = await usdt.balanceOf(vaultAddr);
     await strategy.connect(admin).emergencyWithdrawToken(await usdt.getAddress(), amount);
     const vaultBalAfter = await usdt.balanceOf(vaultAddr);
 
-    console.log("[DEBUG] vault received:", ethers.formatUnits(vaultBalAfter - vaultBalBefore, 18));
+    console.log("[DEBUG] vault received:", ethers.formatUnits(vaultBalAfter - vaultBalBefore, 6));
     expect(vaultBalAfter - vaultBalBefore).to.equal(amount);
   });
 
   it("emergencyWithdrawToken emits event", async function () {
     console.log("[DEBUG] test: emergencyWithdrawToken event");
-    const amount = ethers.parseUnits("1000", 18);
+    const amount = ethers.parseUnits("1000", 6);
     await expect(strategy.connect(admin).emergencyWithdrawToken(await usdt.getAddress(), amount))
       .to.emit(strategy, "EmergencyTokenWithdrawn")
       .withArgs(await usdt.getAddress(), amount);
@@ -646,13 +650,13 @@ describe("AvonStrategy — Unit Tests", function () {
     await router.setExchangeRate(9000); // 9000 bps = 90%
 
     await expect(
-      strategy.connect(admin).deposit(ethers.parseUnits("10000", 18))
+      strategy.connect(admin).deposit(ethers.parseUnits("10000", 6))
     ).to.be.revertedWith("Too little received");
   });
 
   it("re-deposit after full withdrawal works", async function () {
     console.log("[DEBUG] test: re-deposit after withdrawal");
-    const amt = ethers.parseUnits("50000", 18);
+    const amt = ethers.parseUnits("50000", 6);
 
     // Deposit
     await strategy.connect(admin).deposit(amt);
@@ -681,12 +685,14 @@ describe("AvonStrategy — Unit Tests", function () {
     // Emergency withdraw all USDT
     await strategy.connect(admin).emergencyWithdrawToken(await usdt.getAddress(), usdtBal);
 
-    // Add some USDm
+    // Add some USDm (18 decimals)
     const usdmAmt = ethers.parseUnits("25000", 18);
     await usdm.mint(stratAddr, usdmAmt);
 
     const total = await strategy.totalAssets();
-    console.log("[DEBUG] totalAssets with only USDm:", ethers.formatUnits(total, 18));
-    expect(total).to.equal(usdmAmt);
+    // totalAssets returns in asset decimals (6): idleUsdm / DECIMAL_SCALE = 25000e18 / 1e12 = 25000e6
+    const expectedInAssetDecimals = ethers.parseUnits("25000", 6);
+    console.log("[DEBUG] totalAssets with only USDm:", ethers.formatUnits(total, 6));
+    expect(total).to.equal(expectedInAssetDecimals);
   });
 });

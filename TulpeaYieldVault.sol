@@ -116,7 +116,7 @@ contract TulpeaYieldVault is
     /// @notice Keeper address for automated operations (processReport)
     address public keeper;
 
-    /// @notice Total shares escrowed for pending withdrawals (explicit accounting, Yearn V3 pattern)
+    /// @notice Total shares escrowed for pending withdrawals (explicit accounting)
     /// @dev Added post-upgrade — placed at end to preserve storage layout
     uint256 public totalEscrowedShares;
 
@@ -191,6 +191,8 @@ contract TulpeaYieldVault is
     error NotKeeperOrOwner();
     error HealthCheckFailed(uint256 delta, uint256 maxAllowed, bool isLoss);
     error InvalidBpsValue(uint256 value);
+    error EmergencyShutdownNotActive();
+    error InvalidController();
 
     // ═══════════════════════════════════════════════════════════
     // MODIFIERS
@@ -240,8 +242,8 @@ contract TulpeaYieldVault is
         depositLimit = depositLimit_;
         keeper = keeper_;
 
-        maxProfitReportBps = 10000; // 100% — generous default
-        maxLossReportBps = 100;     // 1% — tight default (Yearn V2 style)
+        maxProfitReportBps = 1000;
+        maxLossReportBps = 100;
         healthCheckEnabled = true;
     }
 
@@ -384,6 +386,7 @@ contract TulpeaYieldVault is
         if (shares == 0) revert ZeroShares();
         if (controller == address(0)) revert ZeroAddress();
         if (pendingWithdrawalShares[controller] > 0) revert WithdrawalAlreadyPending();
+        if (controller != owner && controller != msg.sender) revert InvalidController();
 
         // Auth: msg.sender must be owner or operator of owner
         if (msg.sender != owner && !isOperator(owner, msg.sender)) revert Unauthorized();
@@ -405,7 +408,7 @@ contract TulpeaYieldVault is
     /**
      * @notice Cancel all pending withdrawals — returns escrowed shares to the original owner
      */
-    function cancelWithdraw() external nonReentrant whenNotPaused {
+    function cancelWithdraw() external nonReentrant {
         uint256 shares = pendingWithdrawalShares[msg.sender];
         if (shares == 0) revert NothingPending();
 
@@ -480,7 +483,7 @@ contract TulpeaYieldVault is
 
     /// @notice Resolve emergency shutdown to re-enable deposits
     function resolveEmergencyShutdown() external onlyOwner {
-        if (!emergencyShutdown) revert EmergencyShutdownActive();
+        if (!emergencyShutdown) revert EmergencyShutdownNotActive();
         emergencyShutdown = false;
         emit EmergencyShutdownResolved();
     }
@@ -568,7 +571,9 @@ contract TulpeaYieldVault is
      * @dev Callable by owner or keeper — profit and loss are applied instantly to share price.
      * @param strategy Address of the strategy to report on
      */
-    function processReport(address strategy) external onlyKeeperOrOwner nonReentrant returns (uint256 profit, uint256 loss) {
+    function processReport(
+        address strategy
+    ) external onlyKeeperOrOwner nonReentrant returns (uint256 profit, uint256 loss) {
         StrategyConfig storage config = strategies[strategy];
         if (!config.isActive) revert StrategyNotActive(strategy);
 
@@ -582,11 +587,12 @@ contract TulpeaYieldVault is
 
         uint256 previousDebt = config.currentDebt;
 
-        // Health check: validate deviation bounds before applying profit/loss
-        if (healthCheckEnabled && previousDebt > 0) {
+        // Health check: always validate deviation bounds (M-01 fix — no previousDebt > 0 gate)
+        if (healthCheckEnabled) {
             if (currentAssets > previousDebt) {
                 uint256 profitDelta = currentAssets - previousDebt;
-                uint256 maxAllowed = (previousDebt * maxProfitReportBps) / MAX_BPS;
+                uint256 base = previousDebt > 0 ? previousDebt : totalAssets();
+                uint256 maxAllowed = (base * maxProfitReportBps) / MAX_BPS;
                 if (profitDelta > maxAllowed) revert HealthCheckFailed(profitDelta, maxAllowed, false);
             } else if (currentAssets < previousDebt) {
                 uint256 lossDelta = previousDebt - currentAssets;
@@ -635,6 +641,7 @@ contract TulpeaYieldVault is
         address strategy,
         uint256 amount
     ) external onlyOwner nonReentrant whenNotPaused returns (uint256 deploymentId) {
+        if (emergencyShutdown) revert EmergencyShutdownActive();
         if (amount == 0) revert ZeroAmount();
         if (strategy == address(0)) revert ZeroAddress();
         if (strategy == address(this)) revert SelfDeployNotAllowed();
@@ -657,6 +664,7 @@ contract TulpeaYieldVault is
      * @param deploymentId The deployment request ID to execute
      */
     function executeDeploy(uint256 deploymentId) external onlyOwner nonReentrant whenNotPaused {
+        if (emergencyShutdown) revert EmergencyShutdownActive();
         PendingDeployment storage pending = pendingDeployments[deploymentId];
 
         if (pending.requestedAt == 0) revert DeploymentNotFound();
@@ -683,6 +691,7 @@ contract TulpeaYieldVault is
         IERC20(asset()).safeTransfer(pending.strategy, pending.amount);
 
         emit DeploymentExecuted(deploymentId, pending.strategy, pending.amount);
+        emit FundsDeployedToStrategy(pending.strategy, pending.amount);
     }
 
     /**
@@ -834,6 +843,7 @@ contract TulpeaYieldVault is
      * @dev Shared claim logic for withdraw() and redeem()
      */
     function _claimWithdrawal(address owner, address receiver, uint256 assets, uint256 shares) internal {
+        if (receiver == address(0)) revert ZeroAddress();
         if (msg.sender != owner && !isOperator(owner, msg.sender)) revert Unauthorized();
 
         claimableWithdrawals[owner] -= assets;

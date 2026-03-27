@@ -76,6 +76,9 @@ describe("RealEstateStrategy — Vault Integration", function () {
     await vault.connect(admin).addStrategy(await strategy.getAddress());
     console.log("[DEBUG] Strategy registered in vault");
 
+    // Relax vault health check — integration tests exercise large NFT-based profit/loss swings
+    await vault.connect(admin).setHealthCheck(10000, 10000, true);
+
     // Mint USDC and approve
     const mintAmount = ethers.parseUnits("500000", 18);
     await usdc.mint(user1Addr, mintAmount);
@@ -107,8 +110,6 @@ describe("RealEstateStrategy — Vault Integration", function () {
       yieldCapBps: yieldCapBps,
       propertyId: 1,
       trancheType: 0,
-      isSplit: false,
-      splitDepth: 0,
     });
     return tokenId;
   }
@@ -208,8 +209,6 @@ describe("RealEstateStrategy — Vault Integration", function () {
       yieldCapBps: 4000n,
       propertyId: 1,
       trancheType: 0,
-      isSplit: false,
-      splitDepth: 0,
     });
 
     const [profit, loss] = await vault.processReport.staticCall(await strategy.getAddress());
@@ -254,8 +253,6 @@ describe("RealEstateStrategy — Vault Integration", function () {
       yieldCapBps: 4000n,
       propertyId: 1,
       trancheType: 0,
-      isSplit: false,
-      splitDepth: 0,
     });
 
     // processReport now sees lower totalAssets → loss
@@ -368,8 +365,6 @@ describe("RealEstateStrategy — Vault Integration", function () {
       yieldCapBps: 4000n,
       propertyId: 1,
       trancheType: 0,
-      isSplit: false,
-      splitDepth: 0,
     });
 
     // 5. Harvest yield
@@ -386,8 +381,6 @@ describe("RealEstateStrategy — Vault Integration", function () {
       yieldCapBps: 4000n,
       propertyId: 1,
       trancheType: 0,
-      isSplit: false,
-      splitDepth: 0,
     });
 
     // 6. processReport — vault recognizes the yield

@@ -83,7 +83,7 @@ describe("TulpeaYieldVault — healthCheck", function () {
     const enabled = await vault.healthCheckEnabled();
 
     console.log("[DEBUG] maxProfit:", maxProfit.toString(), "maxLoss:", maxLoss.toString(), "enabled:", enabled);
-    expect(maxProfit).to.equal(10000n); // 100%
+    expect(maxProfit).to.equal(1000n); // 10% — market-standard range
     expect(maxLoss).to.equal(100n);     // 1%
     expect(enabled).to.equal(true);
   });
@@ -94,16 +94,16 @@ describe("TulpeaYieldVault — healthCheck", function () {
 
   it("should block profit exceeding maxProfitReportBps", async function () {
     console.log("[DEBUG] test: block excessive profit");
-    // Default maxProfitReportBps = 10000 (100%). 50k deployed, so max profit = 50k
-    // Set strategy to 150k = 200% profit = exceeds 100%
-    await mockStrategy.setTotalAssets(ethers.parseUnits("150000", 18));
+    // Default maxProfitReportBps = 1000 (10%). 50k deployed, so max profit = 5k
+    // Set strategy to 60k = 20% profit = exceeds 10%
+    await mockStrategy.setTotalAssets(ethers.parseUnits("60000", 18));
 
     console.log("[DEBUG] expecting revert with HealthCheckFailed");
     await expect(vault.processReport(strategyAddr))
       .to.be.revertedWithCustomError(vault, "HealthCheckFailed")
       .withArgs(
-        ethers.parseUnits("100000", 18), // delta = 150k - 50k
-        ethers.parseUnits("50000", 18),  // maxAllowed = 50k * 100%
+        ethers.parseUnits("10000", 18), // delta = 60k - 50k
+        ethers.parseUnits("5000", 18),  // maxAllowed = 50k * 10%
         false // isLoss = false
       );
   });
@@ -158,15 +158,15 @@ describe("TulpeaYieldVault — healthCheck", function () {
 
   it("should pass when profit is within bounds", async function () {
     console.log("[DEBUG] test: profit within bounds");
-    // 50k deployed, 100% max profit = 50k. Set to 99k = 98% profit
-    await mockStrategy.setTotalAssets(ethers.parseUnits("99000", 18));
+    // 50k deployed, default 10% max profit = 5k. Set to 54k = 8% profit (within 10%)
+    await mockStrategy.setTotalAssets(ethers.parseUnits("54000", 18));
 
     console.log("[DEBUG] processReport should succeed");
     await expect(vault.processReport(strategyAddr)).to.not.be.reverted;
 
     const debt = await vault.totalDebt();
     console.log("[DEBUG] totalDebt after:", debt.toString());
-    expect(debt).to.equal(ethers.parseUnits("99000", 18));
+    expect(debt).to.equal(ethers.parseUnits("54000", 18));
   });
 
   it("should pass when loss is exactly at the limit", async function () {
@@ -180,8 +180,8 @@ describe("TulpeaYieldVault — healthCheck", function () {
 
   it("should pass when profit is exactly at the limit", async function () {
     console.log("[DEBUG] test: profit exactly at limit");
-    // 50k deployed, 100% max profit = 50k. Set to 100k = exactly 100%
-    await mockStrategy.setTotalAssets(ethers.parseUnits("100000", 18));
+    // 50k deployed, default 10% max profit = 5k. Set to 55k = exactly 10%
+    await mockStrategy.setTotalAssets(ethers.parseUnits("55000", 18));
 
     console.log("[DEBUG] processReport should succeed (exactly at limit)");
     await expect(vault.processReport(strategyAddr)).to.not.be.reverted;
@@ -199,7 +199,7 @@ describe("TulpeaYieldVault — healthCheck", function () {
 
   it("should allow any profit/loss when health check is disabled", async function () {
     console.log("[DEBUG] test: disabled health check");
-    await vault.connect(admin).setHealthCheck(10000, 100, false);
+    await vault.connect(admin).setHealthCheck(1000, 100, false);
 
     // 50k deployed, set to 200k = 300% profit — would fail if enabled
     await mockStrategy.setTotalAssets(ethers.parseUnits("200000", 18));
@@ -260,12 +260,11 @@ describe("TulpeaYieldVault — healthCheck", function () {
   });
 
   // ═══════════════════════════════════════════════════════════
-  // HEALTH CHECK SKIPPED WHEN previousDebt == 0
+  // HEALTH CHECK ENFORCED WHEN previousDebt == 0 (M-01 fix)
   // ═══════════════════════════════════════════════════════════
 
-  it("should skip health check when previousDebt is 0 (first report)", async function () {
-    console.log("[DEBUG] test: skip on first report (previousDebt=0)");
-    // Add a new strategy with no debt deployed
+  it("should enforce health check when previousDebt is 0 using totalAssets as base", async function () {
+    console.log("[DEBUG] test: health check on first report (previousDebt=0)");
     const MockStrategy2 = await ethers.getContractFactory("MockStrategy");
     const mockStrategy2 = await MockStrategy2.deploy(await usdc.getAddress());
     await mockStrategy2.waitForDeployment();
@@ -273,11 +272,62 @@ describe("TulpeaYieldVault — healthCheck", function () {
 
     await vault.connect(admin).addStrategy(strategy2Addr);
 
-    // Strategy reports 1000 with no debt — would be infinite % but should be skipped
+    // Set tight health check: 1% max profit
+    await vault.connect(admin).setHealthCheck(100, 100, true);
+
+    // Vault totalAssets = 100,000. 1% of 100k = 1,000 max profit.
+    // Strategy reports 2,000 with no debt — exceeds 1% of totalAssets, should revert
+    await mockStrategy2.setTotalAssets(ethers.parseUnits("2000", 18));
+
+    console.log("[DEBUG] processReport with no debt should revert (M-01 fix)");
+    await expect(vault.processReport(strategy2Addr))
+      .to.be.revertedWithCustomError(vault, "HealthCheckFailed");
+  });
+
+  it("should allow first report within bounds when previousDebt is 0", async function () {
+    console.log("[DEBUG] test: first report within bounds (previousDebt=0)");
+    const MockStrategy2 = await ethers.getContractFactory("MockStrategy");
+    const mockStrategy2 = await MockStrategy2.deploy(await usdc.getAddress());
+    await mockStrategy2.waitForDeployment();
+    const strategy2Addr = await mockStrategy2.getAddress();
+
+    await vault.connect(admin).addStrategy(strategy2Addr);
+
+    // Default maxProfitReportBps = 1000 (10%). totalAssets = 100k, so max profit = 10k.
+    // Strategy reports 1000 with no debt — 1% of totalAssets, well within 10% bounds
     await mockStrategy2.setTotalAssets(ethers.parseUnits("1000", 18));
 
-    console.log("[DEBUG] processReport with no debt should succeed");
+    console.log("[DEBUG] processReport with small profit should succeed");
     await expect(vault.processReport(strategy2Addr)).to.not.be.reverted;
+  });
+
+  it("should use floor of 1 when both previousDebt and totalAssets are 0", async function () {
+    console.log("[DEBUG] test: floor of 1 when everything is 0");
+    // Create a fresh vault with no deposits
+    const VaultFactory = await ethers.getContractFactory("TulpeaYieldVault");
+    const vaultImpl2 = await VaultFactory.deploy();
+    await vaultImpl2.waitForDeployment();
+    const ERC1967Proxy = await ethers.getContractFactory("ERC1967ProxyWrapper");
+    const initData = VaultFactory.interface.encodeFunctionData("initialize", [
+      await usdc.getAddress(), await admin.getAddress(), 0, "Test Vault", "tyvT", ethers.ZeroAddress,
+    ]);
+    const proxy2 = await ERC1967Proxy.deploy(await vaultImpl2.getAddress(), initData);
+    await proxy2.waitForDeployment();
+    const emptyVault = VaultFactory.attach(await proxy2.getAddress()) as Contract;
+
+    const MockStrategy2 = await ethers.getContractFactory("MockStrategy");
+    const mockStrategy2 = await MockStrategy2.deploy(await usdc.getAddress());
+    await mockStrategy2.waitForDeployment();
+    const strategy2Addr = await mockStrategy2.getAddress();
+
+    await emptyVault.connect(admin).addStrategy(strategy2Addr);
+    await emptyVault.connect(admin).setHealthCheck(100, 100, true);
+
+    // Strategy reports 100 with no debt, no vault deposits — base = 1, maxAllowed = 0
+    await mockStrategy2.setTotalAssets(ethers.parseUnits("100", 18));
+
+    await expect(emptyVault.processReport(strategy2Addr))
+      .to.be.revertedWithCustomError(emptyVault, "HealthCheckFailed");
   });
 
   // ═══════════════════════════════════════════════════════════

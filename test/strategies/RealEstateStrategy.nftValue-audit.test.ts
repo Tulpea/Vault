@@ -43,8 +43,6 @@ describe("RealEstateStrategy — _nftValue() Audit", function () {
       yieldCapBps: yieldCapBps,
       propertyId: 1,
       trancheType: 0,
-      isSplit: false,
-      splitDepth: 0,
     };
   }
 

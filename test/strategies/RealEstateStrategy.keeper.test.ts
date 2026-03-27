@@ -99,8 +99,6 @@ describe("RealEstateStrategy — Vault-Based Keeper", function () {
       yieldCapBps: yieldCapBps,
       propertyId: 1,
       trancheType: 0,
-      isSplit: false,
-      splitDepth: 0,
     });
     return tokenId;
   }

@@ -77,8 +77,6 @@ describe("RealEstateStrategy — Functional", function () {
       yieldCapBps: yieldCapBps,
       propertyId: 1,
       trancheType: 0,
-      isSplit: false,
-      splitDepth: 0,
     });
     return tokenId;
   }
@@ -381,19 +379,26 @@ describe("RealEstateStrategy — Functional", function () {
   // emergencyTransferNft
   // ═══════════════════════════════════════════════════════════
 
-  it("emergencyTransferNft transfers NFT out and removes from tracking", async function () {
-    console.log("[DEBUG] test: emergencyTransferNft");
+  it("emergencyTransferNft reverts for active tracked NFT (L-03 audit fix)", async function () {
+    console.log("[DEBUG] test: emergencyTransferNft active NFT blocked");
     const tokenId = await mintAndTrackNft(ethers.parseUnits("50000", 18));
     expect(await strategy.heldNftCount()).to.equal(1);
     expect(await strategy.isHeldNft(tokenId)).to.be.true;
 
-    await strategy.connect(admin).emergencyTransferNft(tokenId, adminAddr);
+    await expect(strategy.connect(admin).emergencyTransferNft(tokenId, adminAddr))
+      .to.be.revertedWithCustomError(strategy, "CannotRecoverActivePosition")
+      .withArgs(tokenId);
+  });
 
-    const owner = await mockNFT.ownerOf(tokenId);
-    expect(owner).to.equal(adminAddr);
-    expect(await strategy.heldNftCount()).to.equal(0);
+  it("emergencyTransferNft succeeds for non-tracked NFT", async function () {
+    console.log("[DEBUG] test: emergencyTransferNft non-tracked");
+    const strategyAddr = await strategy.getAddress();
+    const tokenId = await mockNFT.mintUnsafe.staticCall(strategyAddr);
+    await mockNFT.mintUnsafe(strategyAddr);
     expect(await strategy.isHeldNft(tokenId)).to.be.false;
-    console.log("[DEBUG] NFT transferred and removed from tracking");
+
+    await strategy.connect(admin).emergencyTransferNft(tokenId, adminAddr);
+    expect(await mockNFT.ownerOf(tokenId)).to.equal(adminAddr);
   });
 
   it("emergencyTransferNft only owner", async function () {

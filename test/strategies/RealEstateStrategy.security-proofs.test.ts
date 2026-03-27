@@ -93,8 +93,6 @@ describe("RealEstateStrategy — Security Proofs", function () {
       yieldCapBps: yieldCapBps,
       propertyId: 1,
       trancheType: 0,
-      isSplit: false,
-      splitDepth: 0,
     });
     console.log("[DEBUG] mintAndTrackNft: tokenId=%s invested=%s", tokenId.toString(), invested.toString());
     return tokenId;
@@ -279,84 +277,54 @@ describe("RealEstateStrategy — Security Proofs", function () {
   });
 
   // ═══════════════════════════════════════════════════════════════════════
-  // Test 3: Emergency transfer follows checks-effects-interactions
-  // PROVES: "Reentrancy on emergencyTransferNft" is FALSE POSITIVE
+  // Test 3: Emergency transfer blocks active positions (L-03 audit fix)
+  // PROVES: emergencyTransferNft cannot extract active portfolio positions
   // ═══════════════════════════════════════════════════════════════════════
 
-  describe("PROOF 3: Emergency transfer follows checks-effects-interactions", function () {
-    it("NFT removed from tracking BEFORE safeTransferFrom callback fires", async function () {
-      console.log("[DEBUG] proof3: testing CEI pattern");
-
-      // Deploy ReentrantReceiver
-      const Receiver = await ethers.getContractFactory("ReentrantReceiver");
-      const receiver = await Receiver.deploy();
-      await receiver.waitForDeployment();
-      const receiverAddr = await receiver.getAddress();
-      console.log("[DEBUG] proof3: ReentrantReceiver deployed at:", receiverAddr);
+  describe("PROOF 3: Emergency transfer blocks active positions (L-03 fix)", function () {
+    it("emergencyTransferNft reverts on active tracked NFT", async function () {
+      console.log("[DEBUG] proof3: testing L-03 fix — active positions blocked");
 
       // Mint and track an NFT
       const nftId = await mintAndTrackNft(ethers.parseUnits("50000", 18));
       expect(await strategy.isHeldNft(nftId)).to.be.true;
       console.log("[DEBUG] proof3: NFT %s tracked, count=%s", nftId.toString(), (await strategy.heldNftCount()).toString());
 
-      // Set up reentrant receiver to try calling emergencyTransferNft
-      await receiver.setTarget(await strategy.getAddress(), nftId);
-      await receiver.setShouldReenter(true);
+      const [, , user1] = await ethers.getSigners();
 
-      // Transfer NFT to reentrant receiver
-      await strategy.connect(admin).emergencyTransferNft(nftId, receiverAddr);
+      // L-03 fix: emergencyTransferNft reverts on active positions
+      await expect(
+        strategy.connect(admin).emergencyTransferNft(nftId, user1.address)
+      ).to.be.revertedWithCustomError(strategy, "CannotRecoverActivePosition").withArgs(nftId);
 
-      // PROOF 1: NFT is no longer tracked (was removed BEFORE transfer)
-      expect(await strategy.isHeldNft(nftId)).to.be.false;
-      expect(await strategy.heldNftCount()).to.equal(0);
-      console.log("[DEBUG] proof3: NFT removed from tracking after transfer");
+      // NFT still tracked and owned by strategy
+      expect(await strategy.isHeldNft(nftId)).to.be.true;
+      expect(await strategy.heldNftCount()).to.equal(1);
+      expect(await mockNFT.ownerOf(nftId)).to.equal(await strategy.getAddress());
 
-      // PROOF 2: Reentrant call was attempted but failed
-      const attempted = await receiver.reentryAttempted();
-      const succeeded = await receiver.reentrySucceeded();
-      console.log("[DEBUG] proof3: reentry attempted=%s succeeded=%s", attempted, succeeded);
-      expect(attempted).to.be.true;
-      expect(succeeded).to.be.false;
-
-      // PROOF 3: NFT is now owned by the receiver (transfer succeeded despite reentry attempt)
-      const owner = await mockNFT.ownerOf(nftId);
-      expect(owner).to.equal(receiverAddr);
-      console.log("[DEBUG] proof3: NFT owner is receiver (transfer completed correctly)");
-
-      console.log("[DEBUG] proof3: PASSED — CEI pattern prevents reentrancy exploitation");
+      console.log("[DEBUG] proof3: PASSED — active position cannot be extracted");
     });
 
-    it("reentrant call fails with OwnableUnauthorizedAccount (not strategy owner)", async function () {
-      console.log("[DEBUG] proof3b: testing reentry fails due to access control");
+    it("emergencyTransferNft works for non-tracked NFTs", async function () {
+      console.log("[DEBUG] proof3b: testing that non-tracked NFTs can still be recovered");
 
-      const Receiver = await ethers.getContractFactory("ReentrantReceiver");
-      const receiver = await Receiver.deploy();
-      await receiver.waitForDeployment();
-      const receiverAddr = await receiver.getAddress();
+      const [, , user1] = await ethers.getSigners();
 
-      // Mint two NFTs
-      const nftId1 = await mintAndTrackNft(ethers.parseUnits("25000", 18));
-      const nftId2 = await mintAndTrackNft(ethers.parseUnits("25000", 18));
-      expect(await strategy.heldNftCount()).to.equal(2);
+      // Mint an NFT directly to strategy using mintUnsafe (bypasses onERC721Received, so not tracked)
+      const tx = await mockNFT.mintUnsafe(await strategy.getAddress());
+      const receipt = await tx.wait();
+      const transferEvent = receipt!.logs.find((log: any) => {
+        try { return mockNFT.interface.parseLog(log as any)?.name === "Transfer"; } catch { return false; }
+      });
+      const untrackedNftId = (mockNFT.interface.parseLog(transferEvent as any))!.args[2];
 
-      // Set receiver to try re-entering with nftId2 when receiving nftId1
-      await receiver.setTarget(await strategy.getAddress(), nftId2);
-      await receiver.setShouldReenter(true);
+      expect(await strategy.isHeldNft(untrackedNftId)).to.be.false;
 
-      // Transfer nftId1 — receiver tries to steal nftId2 via reentry
-      await strategy.connect(admin).emergencyTransferNft(nftId1, receiverAddr);
+      // Non-tracked NFT can be recovered
+      await strategy.connect(admin).emergencyTransferNft(untrackedNftId, user1.address);
+      expect(await mockNFT.ownerOf(untrackedNftId)).to.equal(user1.address);
 
-      // nftId1 transferred successfully
-      expect(await mockNFT.ownerOf(nftId1)).to.equal(receiverAddr);
-      expect(await strategy.isHeldNft(nftId1)).to.be.false;
-
-      // nftId2 still safe in strategy — reentry failed
-      expect(await mockNFT.ownerOf(nftId2)).to.equal(await strategy.getAddress());
-      expect(await strategy.isHeldNft(nftId2)).to.be.true;
-
-      // Reentry was attempted but blocked
-      expect(await receiver.reentryAttempted()).to.be.true;
-      expect(await receiver.reentrySucceeded()).to.be.false;
+      console.log("[DEBUG] proof3b: PASSED — non-tracked NFT recovered successfully");
 
       console.log("[DEBUG] proof3b: PASSED — reentry blocked by onlyOwner, nftId2 safe");
     });
@@ -866,8 +834,6 @@ describe("RealEstateStrategy — Security Proofs", function () {
         yieldCapBps: yieldCapBps,
         propertyId: 1,
         trancheType: 0,
-        isSplit: false,
-        splitDepth: 0,
       });
       console.log("[DEBUG] mintAndTrackForAutoBurn: tokenId=%s invested=%s", tokenId.toString(), invested.toString());
       return tokenId;
@@ -1075,8 +1041,6 @@ describe("RealEstateStrategy — Security Proofs", function () {
         yieldCapBps: 4000n,
         propertyId: 1,
         trancheType: 0,
-        isSplit: false,
-        splitDepth: 0,
       });
       return tokenId;
     }

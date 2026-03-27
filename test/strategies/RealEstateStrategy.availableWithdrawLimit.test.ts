@@ -94,8 +94,6 @@ describe("RealEstateStrategy — availableWithdrawLimit & View Functions", funct
         yieldCapBps: 4000,
         propertyId: 1,
         trancheType: 0,
-        isSplit: false,
-        splitDepth: 0,
       });
 
       const totalAssets = await strategy.totalAssets();
@@ -124,8 +122,6 @@ describe("RealEstateStrategy — availableWithdrawLimit & View Functions", funct
         yieldCapBps: 4000,
         propertyId: 1,
         trancheType: 0,
-        isSplit: false,
-        splitDepth: 0,
       });
 
       const claimable = ethers.parseUnits("500", 18);
@@ -303,8 +299,6 @@ describe("RealEstateStrategy — availableWithdrawLimit & View Functions", funct
             yieldCapBps: 4000,
             propertyId: 1,
             trancheType: 0,
-            isSplit: false,
-            splitDepth: 0,
           });
         }
 
@@ -341,8 +335,6 @@ describe("RealEstateStrategy — availableWithdrawLimit & View Functions", funct
             yieldCapBps: 4000,
             propertyId: 1,
             trancheType: 0,
-            isSplit: false,
-            splitDepth: 0,
           });
         }
 

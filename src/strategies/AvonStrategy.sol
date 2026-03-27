@@ -231,6 +231,7 @@ contract AvonStrategy is IStrategy, Ownable2Step, ReentrancyGuard {
         if (usdmReceived > maxDep) revert MegaVaultDepositLimitExceeded(usdmReceived, maxDep);
 
         // Step 3: Deposit USDm into MegaVault → receive USDmY shares
+        usdm.forceApprove(address(megaVault), 0);
         usdm.forceApprove(address(megaVault), usdmReceived);
         uint256 shares = megaVault.deposit(usdmReceived, address(this));
 
@@ -254,6 +255,7 @@ contract AvonStrategy is IStrategy, Ownable2Step, ReentrancyGuard {
 
     /// @dev Swap asset → USDm via Kumbaya SwapRouter02 with deadline protection
     function _swapUsdtToUsdm(uint256 amountIn) internal returns (uint256 amountOut) {
+        asset.forceApprove(address(swapRouter), 0);
         asset.forceApprove(address(swapRouter), amountIn);
 
         // Scale minOut from asset decimals → USDm decimals, then apply slippage
@@ -282,10 +284,12 @@ contract AvonStrategy is IStrategy, Ownable2Step, ReentrancyGuard {
 
     /// @dev Swap USDm → asset via Kumbaya SwapRouter02 with deadline protection
     function _swapUsdmToUsdt(uint256 amountIn) internal returns (uint256 amountOut) {
-        usdm.forceApprove(address(swapRouter), amountIn);
-
         // Scale minOut from USDm decimals → asset decimals, then apply slippage
         uint256 minOut = (amountIn * (10000 - MAX_SLIPPAGE_BPS)) / 10000 / DECIMAL_SCALE;
+        if (minOut == 0) return 0;
+
+        usdm.forceApprove(address(swapRouter), 0);
+        usdm.forceApprove(address(swapRouter), amountIn);
 
         bytes[] memory calls = new bytes[](1);
         calls[0] = abi.encodeCall(

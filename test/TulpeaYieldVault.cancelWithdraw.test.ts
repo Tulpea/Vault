@@ -85,13 +85,13 @@ describe("TulpeaYieldVault — cancelWithdraw", function () {
       .to.be.revertedWithCustomError(vault, "NothingPending");
   });
 
-  it("should reject when paused", async function () {
-    console.log("[DEBUG] test: paused cancel");
+  it("should allow cancel even when paused (I-05 audit fix)", async function () {
+    console.log("[DEBUG] test: cancel when paused");
     const shares = await vault.balanceOf(user1Addr);
     await vault.connect(user1).requestRedeem(shares, user1Addr, user1Addr);
     await vault.connect(admin).pause();
-    await expect(vault.connect(user1).cancelWithdraw())
-      .to.be.revertedWithCustomError(vault, "EnforcedPause");
+    await expect(vault.connect(user1).cancelWithdraw()).to.not.be.reverted;
+    expect(await vault.balanceOf(user1Addr)).to.equal(shares);
   });
 
   it("should allow deposit after cancel (no WithdrawalAlreadyPending)", async function () {

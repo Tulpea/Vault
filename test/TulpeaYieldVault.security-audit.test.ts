@@ -797,7 +797,7 @@ describe("TulpeaYieldVault — Security Audit PoC", function () {
 
       // Cannot resolve when not in shutdown
       await expect(vault.connect(admin).resolveEmergencyShutdown())
-        .to.be.revertedWithCustomError(vault, "EmergencyShutdownActive");
+        .to.be.revertedWithCustomError(vault, "EmergencyShutdownNotActive");
 
       // Trigger shutdown
       await vault.connect(user1).deposit(USDC(20000), user1Addr);

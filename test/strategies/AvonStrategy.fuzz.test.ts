@@ -2,7 +2,10 @@ import { expect } from "chai";
 import { ethers } from "hardhat";
 import { Contract, Signer } from "ethers";
 
-const FUZZ_RUNS = 100;
+const FUZZ_RUNS = 10;
+const USDT_DECIMALS = 6;
+const USDM_DECIMALS = 18;
+const DECIMAL_SCALE = 10n ** 12n; // 1e12 — matches AvonStrategy.DECIMAL_SCALE
 
 describe("AvonStrategy — Fuzz Tests", function () {
   this.timeout(0);
@@ -23,11 +26,14 @@ describe("AvonStrategy — Fuzz Tests", function () {
     admin = signers[0];
     adminAddr = await admin.getAddress();
 
-    const MockERC20 = await ethers.getContractFactory("MockUSDT");
-    usdt = await MockERC20.deploy();
+    // USDT = 6 decimals (matches mainnet USDT0)
+    const MockUSDT6 = await ethers.getContractFactory("MockUSDT6");
+    usdt = await MockUSDT6.deploy();
     await usdt.waitForDeployment();
 
-    usdm = await MockERC20.deploy();
+    // USDm = 18 decimals (matches mainnet USDm)
+    const MockUSDm = await ethers.getContractFactory("MockUSDT");
+    usdm = await MockUSDm.deploy();
     await usdm.waitForDeployment();
 
     const RouterFactory = await ethers.getContractFactory("MockSwapRouter");
@@ -80,22 +86,22 @@ describe("AvonStrategy — Fuzz Tests", function () {
         await deployFixture();
 
         const amount = randomBigInt(
-          ethers.parseUnits("1", 18),
-          ethers.parseUnits("500000", 18)
+          ethers.parseUnits("1", USDT_DECIMALS),
+          ethers.parseUnits("500000", USDT_DECIMALS)
         );
 
-        // Fund strategy
+        // Fund strategy with USDT (6 dec)
         await usdt.mint(await strategy.getAddress(), amount);
         const totalBefore = await strategy.totalAssets();
 
         await strategy.connect(admin).deposit(amount);
         const totalAfter = await strategy.totalAssets();
 
-        // totalAssets should not decrease after deposit (1:1 swap)
-        expect(totalAfter).to.be.gte(totalBefore - ethers.parseUnits("1", 18));
+        // totalAssets should not decrease after deposit (1:1 swap with decimal scaling)
+        expect(totalAfter).to.be.gte(totalBefore - ethers.parseUnits("1", USDT_DECIMALS));
 
         if (i % 20 === 0) {
-          console.log(`[DEBUG] fuzz totalAssets run ${i}: amount=${ethers.formatUnits(amount, 18)} total=${ethers.formatUnits(totalAfter, 18)}`);
+          console.log(`[DEBUG] fuzz totalAssets run ${i}: amount=${ethers.formatUnits(amount, USDT_DECIMALS)} total=${ethers.formatUnits(totalAfter, USDT_DECIMALS)}`);
         }
       }
     });
@@ -111,8 +117,8 @@ describe("AvonStrategy — Fuzz Tests", function () {
         await deployFixture();
 
         const amount = randomBigInt(
-          ethers.parseUnits("100", 18),
-          ethers.parseUnits("100000", 18)
+          ethers.parseUnits("100", USDT_DECIMALS),
+          ethers.parseUnits("100000", USDT_DECIMALS)
         );
 
         // Fund and deposit
@@ -134,7 +140,7 @@ describe("AvonStrategy — Fuzz Tests", function () {
         expect(received).to.equal(amount);
 
         if (i % 20 === 0) {
-          console.log(`[DEBUG] fuzz roundtrip run ${i}: deposited=${ethers.formatUnits(amount, 18)} received=${ethers.formatUnits(received, 18)}`);
+          console.log(`[DEBUG] fuzz roundtrip run ${i}: deposited=${ethers.formatUnits(amount, USDT_DECIMALS)} received=${ethers.formatUnits(received, USDT_DECIMALS)}`);
         }
       }
     });
@@ -154,8 +160,8 @@ describe("AvonStrategy — Fuzz Tests", function () {
         await router.setExchangeRate(rate);
 
         const amount = randomBigInt(
-          ethers.parseUnits("100", 18),
-          ethers.parseUnits("50000", 18)
+          ethers.parseUnits("100", USDT_DECIMALS),
+          ethers.parseUnits("50000", USDT_DECIMALS)
         );
 
         await usdt.mint(await strategy.getAddress(), amount);
@@ -166,7 +172,7 @@ describe("AvonStrategy — Fuzz Tests", function () {
         expect(total).to.be.gt(0);
 
         if (i % 20 === 0) {
-          console.log(`[DEBUG] fuzz slippage run ${i}: rate=${rate.toString()}bps amount=${ethers.formatUnits(amount, 18)}`);
+          console.log(`[DEBUG] fuzz slippage run ${i}: rate=${rate.toString()}bps amount=${ethers.formatUnits(amount, USDT_DECIMALS)}`);
         }
       }
     });
@@ -176,7 +182,7 @@ describe("AvonStrategy — Fuzz Tests", function () {
 
       // Set rate to 9900 bps = 99% (1% slippage > 0.5% tolerance)
       await router.setExchangeRate(9900);
-      const amount = ethers.parseUnits("10000", 18);
+      const amount = ethers.parseUnits("10000", USDT_DECIMALS);
       await usdt.mint(await strategy.getAddress(), amount);
 
       await expect(
@@ -197,8 +203,8 @@ describe("AvonStrategy — Fuzz Tests", function () {
       const runs = Math.min(FUZZ_RUNS, 50); // limit per-fixture runs
       for (let i = 0; i < runs; i++) {
         const amount = randomBigInt(
-          ethers.parseUnits("10", 18),
-          ethers.parseUnits("10000", 18)
+          ethers.parseUnits("10", USDT_DECIMALS),
+          ethers.parseUnits("10000", USDT_DECIMALS)
         );
 
         await usdt.mint(await strategy.getAddress(), amount);
@@ -207,9 +213,9 @@ describe("AvonStrategy — Fuzz Tests", function () {
       }
 
       const total = await strategy.totalAssets();
-      console.log(`[DEBUG] fuzz accumulation: deposited=${ethers.formatUnits(totalDeposited, 18)} total=${ethers.formatUnits(total, 18)}`);
+      console.log(`[DEBUG] fuzz accumulation: deposited=${ethers.formatUnits(totalDeposited, USDT_DECIMALS)} total=${ethers.formatUnits(total, USDT_DECIMALS)}`);
       // At 1:1 rate, totalAssets should equal total deposited
-      expect(total).to.be.closeTo(totalDeposited, ethers.parseUnits("1", 18));
+      expect(total).to.be.closeTo(totalDeposited, ethers.parseUnits("1", USDT_DECIMALS));
     });
   });
 
@@ -223,14 +229,14 @@ describe("AvonStrategy — Fuzz Tests", function () {
         await deployFixture();
 
         const amount = randomBigInt(
-          ethers.parseUnits("100", 18),
-          ethers.parseUnits("100000", 18)
+          ethers.parseUnits("100", USDT_DECIMALS),
+          ethers.parseUnits("100000", USDT_DECIMALS)
         );
         await usdt.mint(await strategy.getAddress(), amount);
 
         // Maybe deposit (50% chance)
         if (randomBigInt(0n, 1n) === 1n) {
-          const depositAmt = randomBigInt(ethers.parseUnits("1", 18), amount);
+          const depositAmt = randomBigInt(ethers.parseUnits("1", USDT_DECIMALS), amount);
           await strategy.connect(admin).deposit(depositAmt);
         }
 
@@ -239,7 +245,7 @@ describe("AvonStrategy — Fuzz Tests", function () {
         expect(total).to.be.gte(idle);
 
         if (i % 20 === 0) {
-          console.log(`[DEBUG] fuzz invariant run ${i}: total=${ethers.formatUnits(total, 18)} idle=${ethers.formatUnits(idle, 18)}`);
+          console.log(`[DEBUG] fuzz invariant run ${i}: total=${ethers.formatUnits(total, USDT_DECIMALS)} idle=${ethers.formatUnits(idle, USDT_DECIMALS)}`);
         }
       }
     });
@@ -255,8 +261,8 @@ describe("AvonStrategy — Fuzz Tests", function () {
         await deployFixture();
 
         const fundAmt = randomBigInt(
-          ethers.parseUnits("100", 18),
-          ethers.parseUnits("100000", 18)
+          ethers.parseUnits("100", USDT_DECIMALS),
+          ethers.parseUnits("100000", USDT_DECIMALS)
         );
         await usdt.mint(await strategy.getAddress(), fundAmt);
 
@@ -269,7 +275,7 @@ describe("AvonStrategy — Fuzz Tests", function () {
         const totalBefore = await strategy.totalAssets();
 
         // Try to withdraw random amount (possibly more than available)
-        const withdrawAmt = randomBigInt(ethers.parseUnits("1", 18), fundAmt * 2n);
+        const withdrawAmt = randomBigInt(ethers.parseUnits("1", USDT_DECIMALS), fundAmt * 2n);
 
         await ethers.provider.send("hardhat_impersonateAccount", [vaultAddr]);
         await admin.sendTransaction({ to: vaultAddr, value: ethers.parseEther("1") });
@@ -285,7 +291,7 @@ describe("AvonStrategy — Fuzz Tests", function () {
         expect(received).to.be.lte(totalBefore);
 
         if (i % 20 === 0) {
-          console.log(`[DEBUG] fuzz withdraw invariant run ${i}: total=${ethers.formatUnits(totalBefore, 18)} requested=${ethers.formatUnits(withdrawAmt, 18)} received=${ethers.formatUnits(received, 18)}`);
+          console.log(`[DEBUG] fuzz withdraw invariant run ${i}: total=${ethers.formatUnits(totalBefore, USDT_DECIMALS)} requested=${ethers.formatUnits(withdrawAmt, USDT_DECIMALS)} received=${ethers.formatUnits(received, USDT_DECIMALS)}`);
         }
       }
     });

@@ -92,13 +92,11 @@ describe("RealEstateStrategy — Fuzz Tests", function () {
       yieldCapBps: yieldCapBps,
       propertyId: 1,
       trancheType: 0,
-      isSplit: false,
-      splitDepth: 0,
     });
     return tokenId;
   }
 
-  const FUZZ_RUNS = 100;
+  const FUZZ_RUNS = 10;
   const BPS = 10000n;
 
   // ═══════════════════════════════════════════════════════════

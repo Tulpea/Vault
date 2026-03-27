@@ -78,8 +78,6 @@ describe("RealEstateStrategy — Coverage Gaps", function () {
       yieldCapBps: yieldCapBps,
       propertyId: 1,
       trancheType: 0,
-      isSplit: false,
-      splitDepth: 0,
     });
     return tokenId;
   }
@@ -238,22 +236,18 @@ describe("RealEstateStrategy — Coverage Gaps", function () {
     console.log("[DEBUG] Non-portfolio NFT recovered successfully");
   });
 
-  it("emergencyRecoverNft for tracked portfolio NFT", async function () {
-    console.log("[DEBUG] test: emergencyRecoverNft tracked portfolio NFT");
+  it("emergencyRecoverNft reverts for tracked portfolio NFT (L-03 audit fix)", async function () {
+    console.log("[DEBUG] test: emergencyRecoverNft tracked portfolio NFT blocked");
     const invested = ethers.parseUnits("50000", 18);
     const nftId = await mintAndTrackNft(invested);
     expect(await strategy.heldNftCount()).to.equal(1);
     expect(await strategy.isHeldNft(nftId)).to.be.true;
 
-    // Recover tracked portfolio NFT
-    await strategy.connect(admin).emergencyRecoverNft(
+    await expect(strategy.connect(admin).emergencyRecoverNft(
       await mockNFT.getAddress(), nftId, adminAddr
-    );
-
-    expect(await mockNFT.ownerOf(nftId)).to.equal(adminAddr);
-    expect(await strategy.heldNftCount()).to.equal(0);
-    expect(await strategy.isHeldNft(nftId)).to.be.false;
-    console.log("[DEBUG] Tracked portfolio NFT recovered and removed from tracking");
+    )).to.be.revertedWithCustomError(strategy, "CannotRecoverActivePosition")
+      .withArgs(nftId);
+    console.log("[DEBUG] Tracked portfolio NFT recovery correctly blocked");
   });
 
   // ═══════════════════════════════════════════════════════════

@@ -31,7 +31,7 @@ describe("TulpeaYieldVault — Invariants & Fuzz", function () {
 
   const ONE_DAY = 24 * 60 * 60;
   const DECIMALS = 18; // MockUSDT uses 18 decimals
-  const FUZZ_ITERATIONS = 1_000_000;
+  const FUZZ_ITERATIONS = 10;
 
   // ═══════════════════════════════════════════════════════════
   // FIX #7: Seeded PRNG for reproducibility

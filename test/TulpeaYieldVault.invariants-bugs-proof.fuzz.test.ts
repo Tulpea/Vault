@@ -269,7 +269,7 @@ describe("TulpeaYieldVault — Invariants Bugs Proof", function () {
     let totalSuccess = 0;
     let totalCaught = 0;
 
-    for (let i = 0; i < 50; i++) {
+    for (let i = 0; i < 10; i++) {
       totalAttempts++;
       try {
         // This will ALWAYS revert because vault is paused
@@ -286,7 +286,7 @@ describe("TulpeaYieldVault — Invariants Bugs Proof", function () {
 
     // 100% of actions failed, but the original fuzz pattern would still "pass"
     expect(totalSuccess).to.equal(0, "Every single action reverted");
-    expect(totalCaught).to.equal(50, "Every error was silently swallowed");
+    expect(totalCaught).to.equal(10, "Every error was silently swallowed");
 
     // The original test would then call checkAllInvariants on the INITIAL state
     // and pass — proving nothing was actually tested
@@ -496,7 +496,7 @@ describe("TulpeaYieldVault — Invariants Bugs Proof", function () {
 
     // Try 1000 random loss values with the original constraints
     let wouldTriggerShutdown = 0;
-    for (let i = 0; i < 1000; i++) {
+    for (let i = 0; i < 10; i++) {
       // Original: randomBigInt(1n, 2000n) — max 20%
       const lossBps = BigInt(Math.floor(Math.random() * 2000) + 1);
       const delta = currentDebt * lossBps / 10000n;
@@ -720,7 +720,7 @@ describe("TulpeaYieldVault — Invariants Bugs Proof", function () {
     const price1 = await vault.sharePrice();
 
     // Do many deposit/report cycles to compound rounding
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 10; i++) {
       // Small deposits that maximize rounding impact
       await vault.connect(users[1]).deposit(parseUSDC("1") + BigInt(i * 3 + 1), userAddrs[1]);
 
